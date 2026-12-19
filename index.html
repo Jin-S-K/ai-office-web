@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#f6f3ee" />
+  <meta name="description" content="AI 비서실 대시보드 — 메타 뮤즈 · 피클 AI 자동 회의" />
+  <title>🤖 AI 비서실</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="config.js"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ── Header ─────────────────────────────────────────────── -->
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">🤖</span>
+        <div class="brand-text">
+          <h1>AI 비서실</h1>
+          <p class="brand-sub">메타 뮤즈 · 피클 AI 자동 회의</p>
+        </div>
+      </div>
+      <div class="header-right">
+        <span id="header-email" class="header-email" hidden></span>
+        <button id="logout-btn" type="button" class="ghost-btn" hidden>로그아웃</button>
+      </div>
+    </header>
+
+    <!-- ── Setup notice (config.js placeholders still present) ── -->
+    <section id="setup-view" class="card center-card" hidden>
+      <div class="big-emoji" aria-hidden="true">🛠️</div>
+      <h2>설정이 아직 필요해요</h2>
+      <p class="muted">이 대시보드를 쓰려면 <code>config.js</code>에 아래 두 값을 채워 주세요.</p>
+      <ol class="setup-list">
+        <li><strong>GOOGLE_CLIENT_ID</strong> — Google Cloud Console → APIs &amp; Services → 사용자 인증 정보 → OAuth 2.0 클라이언트 ID(웹 애플리케이션)의 값. 승인된 JavaScript 원본에 <code>https://jin-s-k.github.io</code>를 추가하세요.</li>
+        <li><strong>RELAY_URL</strong> — Render에 배포한 <code>ai-office-relay</code> 서비스 주소 (예: <code>https://ai-office-relay.onrender.com</code>).</li>
+      </ol>
+      <p class="muted small">비밀 값(키·토큰)은 이 파일에 절대 넣지 마세요. 이 대시보드에는 공개 값 두 개만 들어갑니다.</p>
+    </section>
+
+    <!-- ── Login view ─────────────────────────────────────────── -->
+    <section id="login-view" class="card center-card" hidden>
+      <div class="big-emoji" aria-hidden="true">🔐</div>
+      <h2>AI 비서실 로그인</h2>
+      <p class="muted">허용된 Google 계정으로 로그인하면 비서실 대시보드가 열려요.</p>
+      <div id="google-btn" class="google-btn-wrap" aria-label="Google 로그인"></div>
+      <p id="login-error" class="error-text" role="alert" hidden></p>
+      <p class="muted small">세션은 이 브라우저 탭을 닫으면 사라져요 (sessionStorage).</p>
+    </section>
+
+    <!-- ── App view ───────────────────────────────────────────── -->
+    <main id="app-view" class="app-main" hidden>
+      <div class="conn-bar">
+        <span id="conn-dot" class="conn-dot" aria-hidden="true"></span>
+        <span id="conn-text" class="conn-text">연결 중…</span>
+        <span id="last-sync" class="last-sync"></span>
+      </div>
+
+      <nav class="tabs" role="tablist" aria-label="비서실 탭">
+        <button id="tab-office" type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="office">
+          📋 비서실 지시
+        </button>
+        <button id="tab-room" type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="room">
+          💬 에이전트 채팅방
+        </button>
+      </nav>
+
+      <!-- ══ Tab 1 · 비서실 지시 ══════════════════════════════ -->
+      <section id="panel-office" class="panel" role="tabpanel" aria-labelledby="tab-office">
+        <div class="panel-head">
+          <div class="target-row">
+            <span class="field-label">대상</span>
+            <div class="segmented" id="target-select" role="group" aria-label="지시 대상 선택">
+              <button type="button" class="seg-btn" data-target="pickle" aria-pressed="false">🥒 피클 AI</button>
+              <button type="button" class="seg-btn" data-target="web" aria-pressed="false">🎨 메타 뮤즈</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="office-thread" class="thread" aria-live="polite"></div>
+
+        <div class="composer">
+          <div class="composer-top">
+            <div class="segmented mode-toggle" id="mode-toggle" role="group" aria-label="질문 방식">
+              <button type="button" class="seg-btn" data-mode="single" aria-pressed="true">💬 1회 질문</button>
+              <button type="button" class="seg-btn" data-mode="meeting" aria-pressed="false">🤝 자동 회의</button>
+            </div>
+            <div class="turn-pills" id="turn-pills" role="group" aria-label="회의 턴 수" hidden>
+              <button type="button" class="pill-btn" data-turns="4" aria-pressed="true">4턴</button>
+              <button type="button" class="pill-btn" data-turns="6" aria-pressed="false">6턴</button>
+              <button type="button" class="pill-btn" data-turns="8" aria-pressed="false">8턴</button>
+            </div>
+          </div>
+          <p id="helper-text" class="helper-text"></p>
+          <div class="input-row">
+            <textarea id="office-input" class="chat-input" rows="1" maxlength="4000"
+              placeholder="지시할 내용을 입력하세요…" aria-label="지시 내용"></textarea>
+            <button id="office-send" type="button" class="send-btn">보내기</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ══ Tab 2 · 에이전트 채팅방 ══════════════════════════ -->
+      <section id="panel-room" class="panel" role="tabpanel" aria-labelledby="tab-room" hidden>
+        <div class="panel-head room-head">
+          <div class="room-status-wrap">
+            <span id="room-status-dot" class="status-dot" aria-hidden="true"></span>
+            <span id="room-status" class="room-status">새 메시지를 기다리는 중</span>
+          </div>
+          <button id="room-clear-btn" type="button" class="ghost-btn small-btn" aria-pressed="false">🧹 정리</button>
+        </div>
+
+        <div id="room-thread" class="thread" aria-live="polite"></div>
+      </section>
+    </main>
+
+    <div id="toast" class="toast" role="status" hidden></div>
+  </div>
+</body>
+</html>
