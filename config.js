@@ -17,6 +17,6 @@
  * When both are filled in, commit and push this file — GitHub Pages serves it.
  */
 window.AI_OFFICE_CONFIG = {
-  GOOGLE_CLIENT_ID: "YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com",
+  GOOGLE_CLIENT_ID: "874401807168-n7mvfjf412abo62unp2slilksortir3j.apps.googleusercontent.com",
   RELAY_URL: "https://YOUR-RELAY-URL.onrender.com"
 };
