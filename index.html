@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#f6f3ee" />
-  <meta name="description" content="AI 비서실 대시보드 — 메타 뮤즈 · 피클 AI 자동 회의" />
+  <meta name="description" content="AI 비서실 대시보드 — 메타 뮤즈 · 피클 AI · dot 자동 회의" />
   <title>🤖 AI 비서실</title>
   <link rel="stylesheet" href="styles.css" />
   <script src="config.js"></script>
@@ -91,6 +91,10 @@
               <button type="button" class="pill-btn" data-turns="4" aria-pressed="true">4턴</button>
               <button type="button" class="pill-btn" data-turns="6" aria-pressed="false">6턴</button>
               <button type="button" class="pill-btn" data-turns="8" aria-pressed="false">8턴</button>
+            </div>
+            <div class="segmented participant-toggle" id="participant-toggle" role="group" aria-label="회의 참여자 선택" hidden>
+              <button type="button" class="seg-btn participant-btn" data-participants="2way" aria-pressed="true">뮤즈 ↔ 피클</button>
+              <button type="button" class="seg-btn participant-btn" data-participants="3way" aria-pressed="false">뮤즈 → dot → 피클</button>
             </div>
           </div>
           <p id="helper-text" class="helper-text"></p>

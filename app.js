@@ -21,12 +21,19 @@
     target: "ai_office_target",
     mode: "ai_office_mode",
     turns: "ai_office_turns",
+    participants: "ai_office_participants",
     roomClear: "ai_office_room_clear",
   };
 
   const SPEAKERS = {
     pickle: { key: "pickle", name: "피클 AI", short: "피클", avatar: "🥒", bubbleClass: "bubble pickle", avatarClass: "avatar pickle" },
     muse: { key: "muse", name: "메타 뮤즈", short: "뮤즈", avatar: "🎨", bubbleClass: "bubble muse", avatarClass: "avatar muse" },
+    dot: { key: "dot", name: "⚫ dot", short: "dot", avatar: "⚫", bubbleClass: "bubble dot", avatarClass: "avatar dot" },
+  };
+
+  const PARTICIPANT_PRESETS = {
+    "2way": ["agent-room", "pickle"],
+    "3way": ["agent-room", "dot", "pickle"],
   };
 
   const TURN_MINUTES = { 4: "약 10분", 6: "약 15분", 8: "약 20분" };
@@ -49,6 +56,7 @@
     target: "pickle",
     mode: "single",
     turns: 4,
+    participants: "2way",
     feed: [],
     lastSyncAt: null,
     syncing: false,
@@ -88,12 +96,15 @@
   }
 
   function speakerForSource(source) {
-    return source === "pickle" ? SPEAKERS.pickle : SPEAKERS.muse;
+    if (source === "pickle") return SPEAKERS.pickle;
+    if (source === "dot") return SPEAKERS.dot;
+    return SPEAKERS.muse;
   }
 
   function recipientLabel(source) {
     if (source === "pickle") return "피클 AI에게";
     if (source === "web") return "메타 뮤즈에게";
+    if (source === "dot") return "dot에게";
     return "에이전트에게";
   }
 
@@ -353,6 +364,8 @@
     state.mode = mode === "meeting" ? "meeting" : "single";
     const turns = Number(sessionStorage.getItem(STORAGE.turns));
     state.turns = [4, 6, 8].includes(turns) ? turns : 4;
+    const participants = sessionStorage.getItem(STORAGE.participants);
+    state.participants = participants === "3way" ? "3way" : "2way";
 
     try {
       const raw = sessionStorage.getItem(STORAGE.roomClear);
@@ -422,6 +435,11 @@
     document.querySelectorAll("#turn-pills .pill-btn").forEach((btn) => {
       btn.setAttribute("aria-pressed", Number(btn.dataset.turns) === state.turns ? "true" : "false");
     });
+    // Participant toggle (2-way / 3-way with dot)
+    if (dom.participantToggle) dom.participantToggle.hidden = state.mode !== "meeting";
+    document.querySelectorAll("#participant-toggle .participant-btn").forEach((btn) => {
+      btn.setAttribute("aria-pressed", btn.dataset.participants === state.participants ? "true" : "false");
+    });
     updateHelperText();
     if (dom.officeInput) {
       if (state.mode === "meeting") {
@@ -438,9 +456,15 @@
     if (!dom.helperText) return;
     if (state.mode === "meeting") {
       const minutes = TURN_MINUTES[state.turns] || "";
-      dom.helperText.textContent =
-        "🤝 자동 회의 " + state.turns + "턴 · " + minutes + " 예상 · 메타 뮤즈부터 시작해 피클 AI와 번갈아 답해요. " +
-        state.turns + "번째 턴이 끝나면 자동으로 멈춰요.";
+      if (state.participants === "3way") {
+        dom.helperText.textContent =
+          "🤝 3자 자동 회의 " + state.turns + "턴 · " + minutes + " 예상 · 메타 뮤즈 → ⚫ dot → 피클 AI 순으로 답해요. " +
+          state.turns + "번째 턴이 끝나면 자동으로 멈춰요.";
+      } else {
+        dom.helperText.textContent =
+          "🤝 자동 회의 " + state.turns + "턴 · " + minutes + " 예상 · 메타 뮤즈 ↔ 피클 AI가 번갈아 답해요. " +
+          state.turns + "번째 턴이 끝나면 자동으로 멈춰요.";
+      }
     } else if (state.target === "pickle") {
       dom.helperText.textContent = "💬 1회 질문 · 피클 AI에게 전달해요. 피클 AI는 5분마다 확인하고 답장해요 (25초마다 자동 확인).";
     } else {
@@ -664,9 +688,12 @@
   function buildMeetingDivider(item) {
     const divider = el("div", "meeting-divider");
     const topic = cleanTopic(item.topic, item.message);
-    divider.appendChild(
-      el("span", "meeting-divider-text", "🤝 자동 회의 · " + item.max_turns + "턴 · 주제: " + topic)
-    );
+    const participants = Array.isArray(item.participants) ? item.participants : [];
+    const isThreeWay = participants.includes("dot");
+    const label = isThreeWay
+      ? "🤝 3자 자동 회의 · " + item.max_turns + "턴 · 뮤즈 → ⚫ dot → 피클 · 주제: " + topic
+      : "🤝 자동 회의 · " + item.max_turns + "턴 · 주제: " + topic;
+    divider.appendChild(el("span", "meeting-divider-text", label));
     return divider;
   }
 
@@ -733,7 +760,8 @@
     col.appendChild(meta);
 
     const bubble = el("div", speaker.bubbleClass + " pending-bubble");
-    bubble.appendChild(el("span", "pending-label", options.hint || "답변 작성 중"));
+    const defaultHint = speaker.key === "dot" ? "dot 답변을 기다려요" : "답변 작성 중";
+    bubble.appendChild(el("span", "pending-label", options.hint || defaultHint));
     const dots = el("span", "typing-dots");
     dots.appendChild(el("span", ""));
     dots.appendChild(el("span", ""));
@@ -751,8 +779,13 @@
     const visible = visibleRoomItems();
     const pending = visible.filter((item) => item.status === "pending");
     if (pending.length > 0) {
-      dom.roomStatus.textContent = "다음 답변을 기다려요";
-      dom.roomStatusDot.className = "status-dot waiting";
+      if (pending.some((item) => item.source === "dot")) {
+        dom.roomStatus.textContent = "⚫ dot 답변을 기다려요";
+        dom.roomStatusDot.className = "status-dot waiting dot";
+      } else {
+        dom.roomStatus.textContent = "다음 답변을 기다려요";
+        dom.roomStatusDot.className = "status-dot waiting";
+      }
     } else if (visible.length > 0) {
       dom.roomStatus.textContent = "모든 답변이 도착했어요";
       dom.roomStatusDot.className = "status-dot idle";
@@ -805,11 +838,15 @@
     }
 
     const isMeeting = state.mode === "meeting";
+    const isThreeWay = isMeeting && state.participants === "3way";
     const payload = {
       message: text,
       source: isMeeting ? "agent-room" : state.target,
       meeting_turns: isMeeting ? state.turns : 1,
     };
+    if (isThreeWay) {
+      payload.participants = PARTICIPANT_PRESETS["3way"].slice();
+    }
 
     state.sending = true;
     if (dom.officeSend) dom.officeSend.disabled = true;
@@ -822,7 +859,10 @@
         state.feed = state.feed.filter((item) => item.id !== data.item.id).concat([data.item]);
       }
       if (isMeeting) {
-        showToast("🤝 " + state.turns + "턴 자동 회의를 시작했어요. 에이전트 채팅방에서 진행 상황을 확인하세요.");
+        showToast(
+          (isThreeWay ? "🤝 3자 " : "🤝 ") + state.turns +
+            "턴 자동 회의를 시작했어요. 에이전트 채팅방에서 진행 상황을 확인하세요."
+        );
         state.tab = "room";
         savePref(STORAGE.tab, "room");
         applyTabToUi();
@@ -883,6 +923,14 @@
       });
     });
 
+    document.querySelectorAll("#participant-toggle .participant-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.participants = btn.dataset.participants === "3way" ? "3way" : "2way";
+        savePref(STORAGE.participants, state.participants);
+        applyPreferencesToUi();
+      });
+    });
+
     if (dom.officeSend) dom.officeSend.addEventListener("click", sendOfficeMessage);
     if (dom.officeInput) {
       dom.officeInput.addEventListener("input", autoResizeInput);
@@ -939,6 +987,7 @@
       officeSend: $("#office-send"),
       helperText: $("#helper-text"),
       turnPills: $("#turn-pills"),
+      participantToggle: $("#participant-toggle"),
       roomThread: $("#room-thread"),
       roomStatus: $("#room-status"),
       roomStatusDot: $("#room-status-dot"),

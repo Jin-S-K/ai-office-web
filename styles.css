@@ -23,6 +23,11 @@
   --lav-accent: #7c5cfc;
   --lav-ink: #241c3d;
 
+  --dot-bg: #e3efff;
+  --dot-border: #b6d3fb;
+  --dot-accent: #2563eb;
+  --dot-ink: #0f2747;
+
   --radius: 16px;
   --header-h: 56px;
 }
@@ -522,6 +527,10 @@ code {
   background: var(--mint-accent);
 }
 
+.avatar.dot {
+  background: var(--dot-accent);
+}
+
 .msg-meta {
   display: flex;
   align-items: center;
@@ -595,6 +604,13 @@ code {
   background: var(--mint-bg);
   border: 1px solid var(--mint-border);
   color: var(--mint-ink);
+  border-bottom-left-radius: 5px;
+}
+
+.bubble.dot {
+  background: var(--dot-bg);
+  border: 1px solid var(--dot-border);
+  color: var(--dot-ink);
   border-bottom-left-radius: 5px;
 }
 
@@ -756,6 +772,10 @@ code {
   animation: pulse 1.4s infinite ease-in-out;
 }
 
+.status-dot.waiting.dot {
+  background: var(--dot-accent);
+}
+
 .status-dot.idle {
   background: #1aa06d;
 }
@@ -793,6 +813,12 @@ code {
 
 .mode-toggle {
   flex: 0 1 auto;
+}
+
+.participant-toggle {
+  flex: 0 1 auto;
+  max-width: 100%;
+  flex-wrap: wrap;
 }
 
 .helper-text {
@@ -897,6 +923,15 @@ code {
   .seg-btn {
     padding: 7px 10px;
     font-size: 0.8rem;
+  }
+
+  .composer-top {
+    row-gap: 6px;
+  }
+
+  .participant-toggle .seg-btn {
+    padding: 7px 9px;
+    font-size: 0.76rem;
   }
 
   .msg-col {
