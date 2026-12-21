@@ -1162,9 +1162,22 @@
     };
   }
 
+  function registerServiceWorker() {
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+    const register = () => {
+      navigator.serviceWorker.register("./sw.js").catch((err) => {
+        console.warn("Service worker registration failed", err);
+      });
+    };
+    if (document.readyState === "complete") register();
+    else window.addEventListener("load", register, { once: true });
+  }
+
   function init() {
     cacheDom();
     bindEvents();
+    registerServiceWorker();
     cfg = window.AI_OFFICE_CONFIG || {};
     configOk = !isPlaceholder(cfg.GOOGLE_CLIENT_ID) && !isPlaceholder(cfg.RELAY_URL);
     if (!configOk) {
