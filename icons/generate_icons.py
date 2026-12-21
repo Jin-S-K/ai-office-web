@@ -1,88 +1,64 @@
 #!/usr/bin/env python3
-"""Generate AI 비서실 PWA icons (three-dot triad: 뮤즈 · 피클 · dot).
+"""Generate AI 비서실 PWA icons from the cute triad mascot illustration.
 
-Palette mirrors styles.css:
-  --bg #f6f3ee, --line-strong #d9d2c5
-  --lav-accent #7c5cfc (메타 뮤즈), --mint-accent #18a368 (피클), --dot-accent #2563eb (dot)
+Source: downloads/ai-office-triad-cute-icon.png (1024x1024, warm cream background).
+On the 1024 canvas the three buddies span x=212..810, y=280..743, centered at
+(511.5, 511.5), with a max radial extent of ~311px from that center.
 
-Run: python3 generate_icons.py
+Targets (all Lanczos-resampled straight from the 1024 master):
+  - icon-512.png / icon-192.png / apple-touch-icon.png / favicon.png
+      -> 1.25x center crop (~819px box) so the triad fills ~73% of the tile and
+         stays big and legible at small home-screen sizes.
+  - icon-maskable-512.png
+      -> original framing (1.0x): every pixel stays within ~156px of center,
+         well inside the 204.8px (40% radius) Android maskable safe-zone circle,
+         including the flame tuft.
+
+Run: python3 generate_icons.py [source.png]
 """
 from pathlib import Path
+import sys
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image
 
 HERE = Path(__file__).resolve().parent
+DEFAULT_SOURCE = HERE.parents[1] / "downloads" / "ai-office-triad-cute-icon.png"
+SRC_SIZE = 1024
+CENTER = (511.5, 511.5)
 
-BG = (246, 243, 238, 255)  # #f6f3ee
-LINK = (217, 210, 197, 255)  # #d9d2c5
-MUSE = (124, 92, 252, 255)  # #7c5cfc
-PICKLE = (24, 163, 104, 255)  # #18a368
-DOT = (37, 99, 235, 255)  # #2563eb
+MAIN_ZOOM = 1.25
+MASKABLE_ZOOM = 1.0
 
 
-def render(size: int, scale: float = 1.0, supersample: int = 4) -> Image.Image:
-    """Render one square full-bleed icon at `size` px.
-
-    Geometry is defined on a 512 canvas; `scale` enlarges the triad around the center.
-    The maskable variant uses scale=1.0 so the motif stays inside the 80% safe zone
-    (circle diameter 409.6px = radius 204.8px).
-    """
-    s = size * supersample
-    k = s / 512.0
-
-    cx, cy = 256.0, 256.0
-    R = 120.0 * scale
-    r = 78.0 * scale
-    # Equilateral triangle, apex up, optically centered.
-    centers = [
-        (cx, cy - R, MUSE),  # 메타 뮤즈 (top)
-        (cx - R * 0.8660254, cy + R * 0.5, PICKLE),  # 피클 (bottom-left)
-        (cx + R * 0.8660254, cy + R * 0.5, DOT),  # dot (bottom-right)
-    ]
-
-    img = Image.new("RGBA", (s, s), BG)
-    draw = ImageDraw.Draw(img)
-
-    # Subtle triangle link behind the dots.
-    lw = max(1, int(round(11 * scale * k)))
-    pts = [(x * k, y * k) for x, y, _ in centers]
-    for i in range(3):
-        draw.line([pts[i], pts[(i + 1) % 3]], fill=LINK, width=lw)
-    # round the joins
-    for x, y in pts:
-        jr = lw / 2
-        draw.ellipse([x - jr, y - jr, x + jr, y + jr], fill=LINK)
-
-    # Soft drop shadow for the dots.
-    shadow = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    sd = ImageDraw.Draw(shadow)
-    dy = 9 * k
-    for x, y, _ in centers:
-        px, py, pr = x * k, y * k + dy, r * k
-        sd.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(23, 32, 28, 34))
-    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=11 * k))
-    img = Image.alpha_composite(img, shadow)
-
-    draw = ImageDraw.Draw(img)
-    for x, y, color in centers:
-        px, py, pr = x * k, y * k, r * k
-        draw.ellipse([px - pr, py - pr, px + pr, py + pr], fill=color)
-
-    return img.resize((size, size), Image.LANCZOS).convert("RGB")
+def crop_box(zoom: float):
+    """Square crop box of side SRC_SIZE / zoom centered on CENTER, clamped to the canvas."""
+    half = SRC_SIZE / zoom / 2.0
+    left = max(0.0, CENTER[0] - half)
+    top = max(0.0, CENTER[1] - half)
+    right = min(float(SRC_SIZE), CENTER[0] + half)
+    bottom = min(float(SRC_SIZE), CENTER[1] + half)
+    return (left, top, right, bottom)
 
 
 def main() -> None:
+    src = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_SOURCE
+    im = Image.open(src).convert("RGB")
+    if im.size != (SRC_SIZE, SRC_SIZE):
+        raise SystemExit(f"expected a {SRC_SIZE}x{SRC_SIZE} source, got {im.size} from {src}")
+
+    main_box = crop_box(MAIN_ZOOM)
+    mask_box = crop_box(MASKABLE_ZOOM)
     targets = [
-        ("icon-512.png", 512, 1.10),
-        ("icon-192.png", 192, 1.10),
-        ("icon-maskable-512.png", 512, 1.00),
-        ("apple-touch-icon.png", 180, 1.08),
-        ("favicon.png", 64, 1.20),
+        ("icon-512.png", 512, main_box, MAIN_ZOOM),
+        ("icon-192.png", 192, main_box, MAIN_ZOOM),
+        ("apple-touch-icon.png", 180, main_box, MAIN_ZOOM),
+        ("favicon.png", 64, main_box, MAIN_ZOOM),
+        ("icon-maskable-512.png", 512, mask_box, MASKABLE_ZOOM),
     ]
-    for name, size, scale in targets:
+    for name, size, box, zoom in targets:
         out = HERE / name
-        render(size, scale).save(out, "PNG", optimize=True)
-        print(f"wrote {out.name}: {size}x{size} (scale {scale})")
+        im.resize((size, size), Image.LANCZOS, box=box).save(out, "PNG", optimize=True)
+        print(f"wrote {out.name}: {size}x{size} (zoom {zoom}x)")
 
 
 if __name__ == "__main__":

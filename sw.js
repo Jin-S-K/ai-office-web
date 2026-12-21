@@ -9,7 +9,7 @@
 "use strict";
 
 const CACHE_PREFIX = "ai-office-web-";
-const CACHE_NAME = CACHE_PREFIX + "shell-v1";
+const CACHE_NAME = CACHE_PREFIX + "shell-v2";
 
 const PRECACHE_PATHS = [
   "./",
