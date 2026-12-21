@@ -417,6 +417,23 @@ code {
   color: #fff;
 }
 
+/* 1:1 대상 버튼의 대기 중(pending) 개수 뱃지 — CSS 생성 요소라 버튼 텍스트/접근성 이름은 그대로 유지 */
+#target-select .seg-btn:not([data-pending="0"])::after {
+  content: attr(data-pending);
+  display: inline-block;
+  margin-left: 4px;
+  min-width: 1.05em;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #e5484d;
+  color: #fff;
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1.45;
+  text-align: center;
+  vertical-align: 1px;
+}
+
 .seg-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;

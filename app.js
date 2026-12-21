@@ -11,9 +11,10 @@
   // ────────────────────────────────────────────────────────── constants
   const POLL_OFFICE_MS = 25000; // 비서실 지시 탭: 25초 폴링
   const POLL_ROOM_MS = 28000;   // 에이전트 채팅방 탭: 28초 피드 동기화
-  const MAX_RENDER_OFFICE = 60;
+  const MAX_RENDER_OFFICE = 100;
   const MAX_RENDER_ROOM = 150;
-  const FEED_LIMIT = 300;
+  const FEED_LIMIT = 100;       // 서버 피드가 1:1 대화 기록의 진실 원천
+  const OPTIMISTIC_TTL_MS = 90000; // 서버 피드에 아직 반영되지 않은 방금 보낸 메시지 유지 시간
 
   const STORAGE = {
     session: "ai_office_session",
@@ -72,6 +73,7 @@
     turns: 4,
     participants: "2way",
     feed: [],
+    optimistic: new Map(),
     lastSyncAt: null,
     syncing: false,
     syncQueued: false,
@@ -215,6 +217,43 @@
     } catch (_) {}
   }
 
+  // ────────────────────────────────────────────────────────── feed merge
+  // 서버 피드(id 기준)가 진실 원천이다. 방금 보낸 메시지는 다음 폴링 전까지
+  // 서버 피드에 없을 수 있으므로 optimistic 항목을 id 기준으로 중복 없이 합친다.
+  function mergeFeed(serverItems) {
+    const server = Array.isArray(serverItems) ? serverItems : [];
+    const seen = new Set();
+    const merged = [];
+    for (const item of server) {
+      if (!item || !item.id || seen.has(item.id)) continue;
+      seen.add(item.id);
+      merged.push(item);
+    }
+    const now = Date.now();
+    for (const entry of Array.from(state.optimistic.values())) {
+      if (!entry || !entry.item || !entry.item.id) continue;
+      const id = entry.item.id;
+      if (seen.has(id)) {
+        // 서버가 같은 id를 돌려줬으면 서버 버전(답장 포함)이 우선이다.
+        state.optimistic.delete(id);
+        continue;
+      }
+      if (now - entry.at > OPTIMISTIC_TTL_MS) {
+        state.optimistic.delete(id);
+        continue;
+      }
+      seen.add(id);
+      merged.push(entry.item);
+    }
+    return merged;
+  }
+
+  function upsertFeedItem(item) {
+    if (!item || !item.id) return;
+    state.feed = state.feed.filter((entry) => entry.id !== item.id).concat([item]);
+    state.optimistic.set(item.id, { item, at: Date.now() });
+  }
+
   // ────────────────────────────────────────────────────────── API
   async function api(path, options = {}) {
     const headers = Object.assign({}, options.headers || {});
@@ -261,6 +300,7 @@
     clearSession();
     stopPolling();
     state.feed = [];
+    state.optimistic.clear();
     state.roomClear = null;
     showGate("login");
     showLoginError("세션이 만료됐어요. 다시 로그인해 주세요.");
@@ -411,6 +451,7 @@
     if (dom.headerEmail) dom.headerEmail.textContent = state.session ? state.session.email : "";
     loadPrefs();
     state.feed = [];
+    state.optimistic.clear();
     state.ackedLocal = new Set();
     state.ackInFlight = new Set();
     applyPreferencesToUi();
@@ -459,6 +500,7 @@
       btn.setAttribute("aria-pressed", btn.dataset.participants === state.participants ? "true" : "false");
     });
     updateHelperText();
+    updateTargetBadges();
     if (dom.officeInput) {
       if (state.mode === "meeting") {
         dom.officeInput.placeholder = "회의 안건을 입력하세요… (예: 신제품 출시 홍보 전략)";
@@ -525,7 +567,7 @@
     state.syncing = true;
     try {
       const data = await api("/api/agent-chat/feed?limit=" + FEED_LIMIT);
-      state.feed = Array.isArray(data && data.items) ? data.items : [];
+      state.feed = mergeFeed(data && data.items);
       state.lastSyncAt = new Date();
       setConnection(true);
       renderActiveTab();
@@ -551,14 +593,31 @@
   }
 
   function renderActiveTab() {
+    updateTargetBadges();
     if (state.tab === "office") renderOffice();
     else renderRoom();
+  }
+
+  function updateTargetBadges() {
+    // 1:1 대상별로 아직 답장을 기다리는(pending) 항목 수를 버튼에 작게 표시한다.
+    const counts = { pickle: 0, web: 0, dot: 0 };
+    for (const item of state.feed) {
+      if (!item || item.meeting_id) continue;
+      if (item.status === "pending" && Object.prototype.hasOwnProperty.call(counts, item.source)) {
+        counts[item.source] += 1;
+      }
+    }
+    document.querySelectorAll("#target-select .seg-btn").forEach((btn) => {
+      const n = counts[btn.dataset.target] || 0;
+      btn.setAttribute("data-pending", String(n));
+    });
   }
 
   // ────────────────────────────────────────────────────────── office thread
   function renderOffice() {
     if (!dom.officeThread) return;
     const thread = dom.officeThread;
+    updateTargetBadges();
     const wasNearBottom = isNearBottom(thread);
     const items = state.feed
       .filter((item) => !item.meeting_id && item.source === state.target)
@@ -887,8 +946,9 @@
       input.value = "";
       autoResizeInput();
       if (data && data.item) {
-        // Optimistic insert so the bubble appears immediately.
-        state.feed = state.feed.filter((item) => item.id !== data.item.id).concat([data.item]);
+        // Optimistic insert so the bubble appears immediately; the next feed
+        // poll merges by id and replaces it with the server version.
+        upsertFeedItem(data.item);
       }
       if (isMeeting) {
         showToast(
@@ -987,6 +1047,7 @@
         clearSession();
         stopPolling();
         state.feed = [];
+        state.optimistic.clear();
         showGate("login");
         showLoginError("");
         initGoogleAuth();
