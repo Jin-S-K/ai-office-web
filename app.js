@@ -51,7 +51,19 @@
     "3way": ["agent-room", "dot", "pickle"],
   };
 
-  const TURN_MINUTES = { 4: "약 10분", 6: "약 15분", 8: "약 20분" };
+  // Relay caps meeting_turns at 10 (ai-office-relay app/models.py MAX_MEETING_TURNS).
+  // 2자: 4·6·8턴 (2·3·4 라운드) / 3자: 3·6·9턴 (1·2·3 라운드).
+  const TURN_OPTIONS = {
+    "2way": [4, 6, 8],
+    "3way": [3, 6, 9],
+  };
+  const DEFAULT_TURNS = { "2way": 4, "3way": 6 };
+  const PARTICIPANT_COUNT = { "2way": 2, "3way": 3 };
+  const TURN_REMAP = {
+    "2way->3way": { 4: 6, 6: 6, 8: 9 },
+    "3way->2way": { 3: 4, 6: 6, 9: 8, 12: 8 },
+  };
+  const TURN_MINUTES = { 3: "약 8분", 4: "약 10분", 6: "약 15분", 8: "약 20분", 9: "약 23분" };
 
   // Matches the relay prompt prefix: "[자동 회의 2/4] 주제"
   const MEETING_PREFIX_RE = /^\[자동\s*회의\s*(\d+)\s*\/\s*(\d+)\]\s*/;
@@ -105,6 +117,26 @@
   function isPlaceholder(value) {
     if (typeof value !== "string" || !value.trim()) return true;
     return /YOUR[_-]|REPLACE[_-]|CHANGE[_-]?ME|example\.com|xxxx/i.test(value);
+  }
+
+  function turnOptionsFor(participants) {
+    return TURN_OPTIONS[participants] || TURN_OPTIONS["2way"];
+  }
+
+  function defaultTurnsFor(participants) {
+    return DEFAULT_TURNS[participants] || DEFAULT_TURNS["2way"];
+  }
+
+  /** Keep the selected turn count valid when participants change (4→6, 8→9, 3→4, 9→8, 6→6, 12→8). */
+  function adjustTurnsForParticipants(participants, turns) {
+    const options = turnOptionsFor(participants);
+    if (options.includes(turns)) return turns;
+    const map = TURN_REMAP[participants === "3way" ? "2way->3way" : "3way->2way"];
+    if (Object.prototype.hasOwnProperty.call(map, turns)) return map[turns];
+    return options.reduce(
+      (best, option) => (Math.abs(option - turns) < Math.abs(best - turns) ? option : best),
+      options[0]
+    );
   }
 
   function relayUrl() {
@@ -420,10 +452,17 @@
     state.target = TARGET_CHOICES.includes(target) ? target : "pickle";
     const mode = sessionStorage.getItem(STORAGE.mode);
     state.mode = mode === "meeting" ? "meeting" : "single";
-    const turns = Number(sessionStorage.getItem(STORAGE.turns));
-    state.turns = [4, 6, 8].includes(turns) ? turns : 4;
     const participants = sessionStorage.getItem(STORAGE.participants);
     state.participants = participants === "3way" ? "3way" : "2way";
+    const storedTurns = sessionStorage.getItem(STORAGE.turns);
+    if (storedTurns === null || storedTurns === "") {
+      state.turns = defaultTurnsFor(state.participants);
+    } else {
+      const turns = Number(storedTurns);
+      state.turns = Number.isFinite(turns)
+        ? adjustTurnsForParticipants(state.participants, turns)
+        : defaultTurnsFor(state.participants);
+    }
 
     try {
       const raw = sessionStorage.getItem(STORAGE.roomClear);
@@ -489,11 +528,9 @@
     document.querySelectorAll("#mode-toggle .seg-btn").forEach((btn) => {
       btn.setAttribute("aria-pressed", btn.dataset.mode === state.mode ? "true" : "false");
     });
-    // Turn pills
+    // Turn pills (options depend on 2자/3자 participants)
     if (dom.turnPills) dom.turnPills.hidden = state.mode !== "meeting";
-    document.querySelectorAll("#turn-pills .pill-btn").forEach((btn) => {
-      btn.setAttribute("aria-pressed", Number(btn.dataset.turns) === state.turns ? "true" : "false");
-    });
+    renderTurnPills();
     // Participant toggle (2-way / 3-way with dot)
     if (dom.participantToggle) dom.participantToggle.hidden = state.mode !== "meeting";
     document.querySelectorAll("#participant-toggle .participant-btn").forEach((btn) => {
@@ -512,6 +549,43 @@
         dom.officeInput.placeholder = "메타 뮤즈에게 물어볼 내용을 입력하세요…";
       }
     }
+  }
+
+  function renderTurnPills() {
+    if (!dom.turnPills) return;
+    const options = turnOptionsFor(state.participants);
+    const modeKey = state.participants + ":" + options.join(",");
+    if (dom.turnPills.getAttribute("data-mode-key") !== modeKey) {
+      const count = PARTICIPANT_COUNT[state.participants] || 2;
+      dom.turnPills.replaceChildren();
+      options.forEach((turns) => {
+        const btn = document.createElement("button");
+        btn.setAttribute("type", "button");
+        btn.setAttribute("class", "pill-btn");
+        btn.setAttribute("data-turns", String(turns));
+        btn.textContent = turns + "턴";
+        btn.setAttribute("aria-label", turns + "턴 (" + turns / count + "라운드)");
+        btn.setAttribute("aria-pressed", "false");
+        btn.addEventListener("click", () => {
+          const next = Number(btn.dataset.turns);
+          if (!turnOptionsFor(state.participants).includes(next)) return;
+          state.turns = next;
+          savePref(STORAGE.turns, state.turns);
+          applyPreferencesToUi();
+        });
+        dom.turnPills.appendChild(btn);
+      });
+      dom.turnPills.setAttribute("data-mode-key", modeKey);
+      dom.turnPills.setAttribute(
+        "aria-label",
+        state.participants === "3way"
+          ? "3자 회의 턴 수 (1~3라운드)"
+          : "회의 턴 수 (2~4라운드)"
+      );
+    }
+    dom.turnPills.querySelectorAll(".pill-btn").forEach((btn) => {
+      btn.setAttribute("aria-pressed", Number(btn.dataset.turns) === state.turns ? "true" : "false");
+    });
   }
 
   function updateHelperText() {
@@ -1007,19 +1081,17 @@
       });
     });
 
-    document.querySelectorAll("#turn-pills .pill-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const turns = Number(btn.dataset.turns);
-        state.turns = [4, 6, 8].includes(turns) ? turns : 4;
-        savePref(STORAGE.turns, state.turns);
-        applyPreferencesToUi();
-      });
-    });
-
     document.querySelectorAll("#participant-toggle .participant-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
-        state.participants = btn.dataset.participants === "3way" ? "3way" : "2way";
+        const next = btn.dataset.participants === "3way" ? "3way" : "2way";
+        if (next === state.participants) return;
+        state.participants = next;
         savePref(STORAGE.participants, state.participants);
+        const adjusted = adjustTurnsForParticipants(state.participants, state.turns);
+        if (adjusted !== state.turns) {
+          state.turns = adjusted;
+          savePref(STORAGE.turns, state.turns);
+        }
         applyPreferencesToUi();
       });
     });
