@@ -31,6 +31,20 @@
     dot: { key: "dot", name: "⚫ dot", short: "dot", avatar: "⚫", bubbleClass: "bubble dot", avatarClass: "avatar dot" },
   };
 
+  const TARGET_SPEAKERS = {
+    pickle: SPEAKERS.pickle,
+    web: SPEAKERS.muse,
+    dot: SPEAKERS.dot,
+  };
+
+  const TARGET_CHOICES = ["pickle", "web", "dot"];
+
+  const TARGET_EMPTY_NAMES = {
+    pickle: "피클 AI",
+    web: "메타 뮤즈",
+    dot: "dot",
+  };
+
   const PARTICIPANT_PRESETS = {
     "2way": ["agent-room", "pickle"],
     "3way": ["agent-room", "dot", "pickle"],
@@ -99,6 +113,10 @@
     if (source === "pickle") return SPEAKERS.pickle;
     if (source === "dot") return SPEAKERS.dot;
     return SPEAKERS.muse;
+  }
+
+  function speakerForTarget(target) {
+    return TARGET_SPEAKERS[target] || SPEAKERS.pickle;
   }
 
   function recipientLabel(source) {
@@ -359,7 +377,7 @@
     const tab = sessionStorage.getItem(STORAGE.tab);
     state.tab = tab === "room" ? "room" : "office";
     const target = sessionStorage.getItem(STORAGE.target);
-    state.target = target === "web" ? "web" : "pickle";
+    state.target = TARGET_CHOICES.includes(target) ? target : "pickle";
     const mode = sessionStorage.getItem(STORAGE.mode);
     state.mode = mode === "meeting" ? "meeting" : "single";
     const turns = Number(sessionStorage.getItem(STORAGE.turns));
@@ -446,6 +464,8 @@
         dom.officeInput.placeholder = "회의 안건을 입력하세요… (예: 신제품 출시 홍보 전략)";
       } else if (state.target === "pickle") {
         dom.officeInput.placeholder = "피클 AI에게 물어볼 내용을 입력하세요…";
+      } else if (state.target === "dot") {
+        dom.officeInput.placeholder = "dot에게 물어볼 내용을 입력하세요…";
       } else {
         dom.officeInput.placeholder = "메타 뮤즈에게 물어볼 내용을 입력하세요…";
       }
@@ -467,6 +487,8 @@
       }
     } else if (state.target === "pickle") {
       dom.helperText.textContent = "💬 1회 질문 · 피클 AI에게 전달해요. 피클 AI는 5분마다 확인하고 답장해요 (25초마다 자동 확인).";
+    } else if (state.target === "dot") {
+      dom.helperText.textContent = "💬 1회 질문 · dot에게 전달해요. dot은 MCP로 메시지를 받아 답장해요 (25초마다 자동 확인).";
     } else {
       dom.helperText.textContent = "💬 1회 질문 · 메타 뮤즈에게 전달해요. 메타 뮤즈는 60초마다 확인하고 답장해요 (25초마다 자동 확인).";
     }
@@ -544,10 +566,10 @@
 
     thread.replaceChildren();
     if (!items.length) {
-      const targetName = state.target === "pickle" ? "피클 AI" : "메타 뮤즈";
+      const targetSpeaker = speakerForTarget(state.target);
       const empty = el("div", "empty-state");
-      empty.appendChild(el("div", "empty-emoji", state.target === "pickle" ? "🥒" : "🎨"));
-      empty.appendChild(el("div", "", targetName + "에게 첫 질문을 보내 보세요."));
+      empty.appendChild(el("div", "empty-emoji", targetSpeaker.avatar));
+      empty.appendChild(el("div", "", (TARGET_EMPTY_NAMES[state.target] || "피클 AI") + "에게 첫 질문을 보내 보세요."));
       empty.appendChild(el("div", "empty-sub", "아래 입력창에 내용을 적고 보내기를 누르면 돼요."));
       thread.appendChild(empty);
       return;
@@ -562,11 +584,21 @@
       if (item.status === "done" && item.reply) {
         appendAiBubble(thread, speaker, item.reply, {
           time: item.replied_at,
-          pendingHint: item.source === "pickle" ? "피클 AI는 5분마다 확인해요" : "메타 뮤즈는 60초마다 확인해요",
+          pendingHint:
+            item.source === "pickle"
+              ? "피클 AI는 5분마다 확인해요"
+              : item.source === "dot"
+              ? "dot은 MCP로 메시지를 받아 답장해요"
+              : "메타 뮤즈는 60초마다 확인해요",
         });
       } else {
         appendPendingBubble(thread, speaker, null, {
-          hint: item.source === "pickle" ? "피클 AI가 5분 안에 확인해요" : "메타 뮤즈가 60초 안에 답해요",
+          hint:
+            item.source === "pickle"
+              ? "피클 AI가 5분 안에 확인해요"
+              : item.source === "dot"
+              ? "dot이 확인하고 답장해요"
+              : "메타 뮤즈가 60초 안에 답해요",
         });
       }
     }
@@ -899,7 +931,8 @@
     document.querySelectorAll("#target-select .seg-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         if (state.mode === "meeting" || btn.disabled) return;
-        state.target = btn.dataset.target === "web" ? "web" : "pickle";
+        const next = btn.dataset.target;
+        state.target = TARGET_CHOICES.includes(next) ? next : "pickle";
         savePref(STORAGE.target, state.target);
         applyPreferencesToUi();
         renderOffice();

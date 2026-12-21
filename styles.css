@@ -395,6 +395,11 @@ code {
   max-width: 100%;
 }
 
+/* 대상 3개(피클·뮤즈·dot)가 좁은 화면에서도 넘치지 않게 줄바꿈 허용 */
+#target-select {
+  flex-wrap: wrap;
+}
+
 .seg-btn {
   border: none;
   background: transparent;
@@ -923,6 +928,15 @@ code {
   .seg-btn {
     padding: 7px 10px;
     font-size: 0.8rem;
+  }
+
+  #target-select {
+    flex-wrap: wrap;
+  }
+
+  #target-select .seg-btn {
+    padding: 7px 9px;
+    font-size: 0.78rem;
   }
 
   .composer-top {

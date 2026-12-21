@@ -19,7 +19,7 @@
         <span class="brand-mark" aria-hidden="true">🤖</span>
         <div class="brand-text">
           <h1>AI 비서실</h1>
-          <p class="brand-sub">메타 뮤즈 · 피클 AI 자동 회의</p>
+          <p class="brand-sub">메타 뮤즈 · dot · 피클 AI 자동 회의</p>
         </div>
       </div>
       <div class="header-right">
@@ -75,6 +75,7 @@
             <div class="segmented" id="target-select" role="group" aria-label="지시 대상 선택">
               <button type="button" class="seg-btn" data-target="pickle" aria-pressed="false">🥒 피클 AI</button>
               <button type="button" class="seg-btn" data-target="web" aria-pressed="false">🎨 메타 뮤즈</button>
+              <button type="button" class="seg-btn" data-target="dot" aria-pressed="false">⚫ dot</button>
             </div>
           </div>
         </div>
@@ -93,8 +94,8 @@
               <button type="button" class="pill-btn" data-turns="8" aria-pressed="false">8턴</button>
             </div>
             <div class="segmented participant-toggle" id="participant-toggle" role="group" aria-label="회의 참여자 선택" hidden>
-              <button type="button" class="seg-btn participant-btn" data-participants="2way" aria-pressed="true">뮤즈 ↔ 피클</button>
-              <button type="button" class="seg-btn participant-btn" data-participants="3way" aria-pressed="false">뮤즈 → dot → 피클</button>
+              <button type="button" class="seg-btn participant-btn" data-participants="2way" aria-pressed="true">2자 (뮤즈·피클)</button>
+              <button type="button" class="seg-btn participant-btn" data-participants="3way" aria-pressed="false">3자 (뮤즈·dot·피클)</button>
             </div>
           </div>
           <p id="helper-text" class="helper-text"></p>
