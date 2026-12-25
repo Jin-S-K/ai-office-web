@@ -102,9 +102,20 @@
           </div>
           <p id="helper-text" class="helper-text"></p>
           <div class="input-row">
-            <textarea id="office-input" class="chat-input" rows="1" maxlength="4000"
+            <textarea id="office-input" class="chat-input" rows="1" maxlength="20000"
               placeholder="지시할 내용을 입력하세요…" aria-label="지시 내용"></textarea>
             <button id="office-send" type="button" class="send-btn">보내기</button>
+          </div>
+          <div id="attach-bar" class="attach-bar" hidden>
+            <div id="attach-chip" class="attach-chip-wrap"></div>
+            <p class="attach-notice">비식별 자료만 첨부하세요 (개인·거래처 기밀 제외)</p>
+            <p id="attach-warning" class="attach-warning" role="status" hidden></p>
+            <pre id="attach-preview" class="attach-preview" hidden></pre>
+          </div>
+          <div class="attach-row">
+            <button id="attach-btn" type="button" class="ghost-btn attach-btn">📎 자료 첨부</button>
+            <input id="attach-input" type="file" accept=".txt,.md,.csv,.json,.pdf,text/plain,text/markdown,text/csv,application/json,application/pdf" hidden />
+            <span id="attach-status" class="attach-status" role="status"></span>
           </div>
         </div>
       </section>

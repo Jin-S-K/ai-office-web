@@ -65,6 +65,25 @@
   };
   const TURN_MINUTES = { 3: "약 8분", 4: "약 10분", 6: "약 15분", 8: "약 20분", 9: "약 23분" };
 
+  // ── 자료 첨부 (relay: ai-office-relay app/models.py MAX_MESSAGE_LENGTH = 20000) ──
+  const MAX_MESSAGE_CHARS = 20000;
+  const ATTACH_EXTENSIONS = ["txt", "md", "csv", "json", "pdf"];
+  const ATTACH_MAX_BYTES = 10 * 1024 * 1024;
+  const ATTACH_EMPTY_MESSAGE = "파일이 비어 있어요. 내용이 있는 문서를 올려 주세요.";
+  const ATTACH_UNSUPPORTED_MESSAGE = "지원하지 않는 형식이에요. TXT·MD·CSV·JSON·PDF만 첨부할 수 있어요.";
+  const ATTACH_TOO_BIG_MESSAGE = "파일이 너무 커요. 10MB 이하 파일만 첨부할 수 있어요.";
+  const ATTACH_READ_FAILED_MESSAGE = "파일을 읽지 못했어요. 다른 파일로 다시 시도해 주세요.";
+  const ATTACH_PDF_EMPTY_MESSAGE =
+    "스캔 이미지 PDF는 글자를 추출할 수 없어요. 텍스트가 있는 PDF나 TXT/CSV로 올려 주세요.";
+  const ATTACH_PDF_LOAD_FAILED_MESSAGE =
+    "PDF 추출 기능을 불러오지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.";
+  const PDFJS_VERSION = "4.10.38";
+  // pdf.js is lazy-loaded (dynamic import) only when a .pdf is actually attached.
+  const PDFJS_MODULE_URL =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/" + PDFJS_VERSION + "/pdf.min.mjs";
+  const PDFJS_WORKER_URL =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/" + PDFJS_VERSION + "/pdf.worker.min.mjs";
+
   // Matches the relay prompt prefix: "[자동 회의 2/4] 주제"
   const MEETING_PREFIX_RE = /^\[자동\s*회의\s*(\d+)\s*\/\s*(\d+)\]\s*/;
 
@@ -93,6 +112,11 @@
     ackedLocal: new Set(),
     ackInFlight: new Set(),
     roomClear: null,
+    attachment: null, // { name, text, kind } — 최근 첨부 1개
+    attachmentPreview: false,
+    attachBusy: false,
+    attachBusyName: null,
+    attachError: null,
     timers: { office: null, room: null },
     toastTimer: null,
     unauthorizedHandled: false,
@@ -334,6 +358,7 @@
     state.feed = [];
     state.optimistic.clear();
     state.roomClear = null;
+    clearAttachment();
     showGate("login");
     showLoginError("세션이 만료됐어요. 다시 로그인해 주세요.");
     initGoogleAuth();
@@ -991,21 +1016,339 @@
     if (dom.roomThread) scrollToBottom(dom.roomThread);
   }
 
+  // ────────────────────────────────────────────────────────── attachments
+  function formatCount(value) {
+    const number = Number(value) || 0;
+    try {
+      return number.toLocaleString("ko-KR");
+    } catch (_) {
+      return String(number);
+    }
+  }
+
+  function truncationMarker(total, included) {
+    return "[... 전체 " + formatCount(total) + "자 중 앞 " + formatCount(included) + "자만 포함]";
+  }
+
+  /** Combine typed text + attachment into the message body, cutting the tail to fit
+   *  the relay cap (20,000 chars) and marking the cut. Pure: no DOM access. */
+  function composeOutgoingMessage(text, attachment, limit) {
+    const cap = limit || MAX_MESSAGE_CHARS;
+    const base = String(text || "").trim();
+    const hasAttachment = !!(attachment && typeof attachment.text === "string");
+    const attachmentText = hasAttachment ? attachment.text : "";
+    const header = hasAttachment ? "---\n[첨부 문서: " + attachment.name + "]\n" : "";
+    const full = hasAttachment
+      ? (base ? base + "\n\n" + header : header) + attachmentText
+      : base;
+    const total = full.length;
+    const prefixLength = full.length - attachmentText.length;
+    if (total <= cap) {
+      return { body: full, truncated: false, total, included: total, prefixLength, attachmentText };
+    }
+    let included = Math.max(0, cap - 60);
+    for (let i = 0; i < 6; i++) {
+      const next = Math.max(0, cap - ("\n" + truncationMarker(total, included)).length);
+      if (next === included) break;
+      included = next;
+    }
+    let head = full.slice(0, included);
+    if (/[\uD800-\uDBFF]$/.test(head)) head = head.slice(0, -1);
+    let body = head + "\n" + truncationMarker(total, head.length);
+    if (body.length > cap) {
+      head = head.slice(0, Math.max(0, head.length - (body.length - cap)));
+      body = head + "\n" + truncationMarker(total, head.length);
+    }
+    return {
+      body,
+      truncated: true,
+      total,
+      included: head.length,
+      prefixLength,
+      attachmentText,
+    };
+  }
+
+  /** What the preview shows for the attachment: extracted text, cut + marker if needed. */
+  function attachmentPreviewText(composed) {
+    if (!composed) return "";
+    if (!composed.truncated) return composed.attachmentText;
+    if (composed.included < composed.prefixLength) {
+      return "(메시지가 너무 길어 첨부 내용은 포함되지 않아요)";
+    }
+    return composed.body.slice(composed.prefixLength);
+  }
+
+  function attachmentExt(name) {
+    const match = /\.([A-Za-z0-9]+)\s*$/.exec(String(name || ""));
+    return match ? match[1].toLowerCase() : "";
+  }
+
+  function safeAttachmentName(name) {
+    const base = String(name || "").split(/[\\/]/).pop() || "";
+    const cleaned = base.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 200);
+    return cleaned || "첨부파일";
+  }
+
+  let pdfjsLoadPromise = null;
+
+  /** Lazy-load pdf.js (ESM from cdnjs) only when a PDF is actually attached. */
+  function loadPdfJs() {
+    if (typeof window !== "undefined" && window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    if (pdfjsLoadPromise) return pdfjsLoadPromise;
+    pdfjsLoadPromise = import(PDFJS_MODULE_URL)
+      .then((mod) => {
+        const lib = mod && typeof mod.getDocument === "function" ? mod : mod && mod.default ? mod.default : null;
+        if (!lib || typeof lib.getDocument !== "function") throw new Error("pdfjs_unavailable");
+        if (lib.GlobalWorkerOptions) lib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
+        if (typeof window !== "undefined") window.pdfjsLib = lib;
+        return lib;
+      })
+      .catch(() => {
+        pdfjsLoadPromise = null;
+        throw new Error(ATTACH_PDF_LOAD_FAILED_MESSAGE);
+      });
+    return pdfjsLoadPromise;
+  }
+
+  function pdfItemsToText(items) {
+    const parts = [];
+    for (const item of items || []) {
+      if (!item || typeof item.str !== "string") continue;
+      if (item.str) parts.push(item.str);
+      if (item.hasEOL) parts.push("\n");
+      else if (item.str && !/\s$/.test(item.str)) parts.push(" ");
+    }
+    return parts
+      .join("")
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/[ \t]{2,}/g, " ")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+
+  async function extractPdfText(file) {
+    const lib = await loadPdfJs();
+    let buffer;
+    try {
+      buffer = await file.arrayBuffer();
+    } catch (_) {
+      throw new Error(ATTACH_READ_FAILED_MESSAGE);
+    }
+    let doc;
+    try {
+      doc = await lib.getDocument({ data: buffer }).promise;
+    } catch (error) {
+      if (error && error.name === "PasswordException") {
+        throw new Error("암호가 걸린 PDF는 첨부할 수 없어요. 암호를 푼 PDF로 올려 주세요.");
+      }
+      throw new Error("PDF를 읽지 못했어요. 손상된 파일이 아닌지 확인해 주세요.");
+    }
+    const pageTexts = [];
+    try {
+      for (let pageNo = 1; pageNo <= doc.numPages; pageNo++) {
+        const page = await doc.getPage(pageNo);
+        const content = await page.getTextContent();
+        const pageText = pdfItemsToText(content && content.items);
+        if (pageText) pageTexts.push(pageText);
+      }
+    } finally {
+      if (doc && typeof doc.destroy === "function") {
+        try {
+          await doc.destroy();
+        } catch (_) {}
+      }
+    }
+    const text = pageTexts.join("\n\n").trim();
+    if (!text) throw new Error(ATTACH_PDF_EMPTY_MESSAGE);
+    return text;
+  }
+
+  async function readAttachmentFile(file) {
+    if (!file) throw new Error(ATTACH_READ_FAILED_MESSAGE);
+    const name = safeAttachmentName(file.name);
+    const ext = attachmentExt(name);
+    if (!ATTACH_EXTENSIONS.includes(ext)) throw new Error(ATTACH_UNSUPPORTED_MESSAGE);
+    if (typeof file.size === "number" && file.size > ATTACH_MAX_BYTES) {
+      throw new Error(ATTACH_TOO_BIG_MESSAGE);
+    }
+    if (ext === "pdf") {
+      const text = await extractPdfText(file);
+      return { name, text, kind: "pdf" };
+    }
+    let raw;
+    try {
+      raw = await file.text();
+    } catch (_) {
+      throw new Error(ATTACH_READ_FAILED_MESSAGE);
+    }
+    const text = String(raw == null ? "" : raw)
+      .replace(/^\uFEFF/, "")
+      .replace(/\r\n?/g, "\n")
+      .trim();
+    if (!text) throw new Error(ATTACH_EMPTY_MESSAGE);
+    return { name, text, kind: "text" };
+  }
+
+  function buildAttachChip(attachment) {
+    const chip = el("div", "attach-chip");
+    // Filename goes through textContent only (never innerHTML).
+    chip.appendChild(
+      el(
+        "span",
+        "attach-chip-label",
+        "📄 " + attachment.name + " (" + formatCount(attachment.text.length) + "자)"
+      )
+    );
+
+    const previewBtn = el(
+      "button",
+      "ghost-btn attach-chip-btn attach-preview-btn",
+      state.attachmentPreview ? "숨기기" : "미리보기"
+    );
+    previewBtn.setAttribute("type", "button");
+    previewBtn.setAttribute("aria-expanded", state.attachmentPreview ? "true" : "false");
+    previewBtn.setAttribute("aria-label", attachment.name + " 미리보기");
+    previewBtn.addEventListener("click", () => {
+      state.attachmentPreview = !state.attachmentPreview;
+      renderAttachment();
+    });
+    chip.appendChild(previewBtn);
+
+    const removeBtn = el("button", "ghost-btn attach-chip-btn attach-remove-btn", "×");
+    removeBtn.setAttribute("type", "button");
+    removeBtn.setAttribute("aria-label", "첨부 제거");
+    removeBtn.addEventListener("click", () => {
+      clearAttachment();
+      showToast("첨부를 제거했어요.");
+    });
+    chip.appendChild(removeBtn);
+    return chip;
+  }
+
+  function renderAttachment() {
+    const attachment = state.attachment;
+    if (dom.attachBar) dom.attachBar.hidden = !attachment;
+    if (dom.attachBtn) dom.attachBtn.disabled = state.attachBusy;
+    if (dom.attachStatus) {
+      if (state.attachBusy) {
+        dom.attachStatus.textContent = "📄 " + (state.attachBusyName || "파일") + " 읽는 중…";
+      } else if (state.attachError) {
+        dom.attachStatus.textContent = "⚠️ " + state.attachError;
+      } else {
+        dom.attachStatus.textContent = "";
+      }
+    }
+    if (dom.attachChip) {
+      dom.attachChip.replaceChildren();
+      if (attachment) dom.attachChip.appendChild(buildAttachChip(attachment));
+    }
+    renderAttachmentSendState();
+  }
+
+  function renderAttachmentSendState() {
+    const attachment = state.attachment;
+    if (!attachment) {
+      if (dom.attachWarning) {
+        dom.attachWarning.hidden = true;
+        dom.attachWarning.textContent = "";
+      }
+      if (dom.attachPreview) {
+        dom.attachPreview.hidden = true;
+        dom.attachPreview.textContent = "";
+      }
+      return;
+    }
+    const typed = dom.officeInput ? dom.officeInput.value : "";
+    const composed = composeOutgoingMessage(typed, attachment, MAX_MESSAGE_CHARS);
+    if (dom.attachWarning) {
+      if (composed.truncated) {
+        dom.attachWarning.textContent =
+          "⚠️ 전체 " + formatCount(composed.total) + "자로 한도(" + formatCount(MAX_MESSAGE_CHARS) +
+          "자)를 넘어요. 보낼 때 앞 " + formatCount(composed.included) +
+          "자만 포함되고 나머지는 잘려요.";
+        dom.attachWarning.hidden = false;
+      } else {
+        dom.attachWarning.hidden = true;
+        dom.attachWarning.textContent = "";
+      }
+    }
+    if (dom.attachPreview) {
+      if (state.attachmentPreview) {
+        dom.attachPreview.textContent = attachmentPreviewText(composed);
+        dom.attachPreview.hidden = false;
+      } else {
+        dom.attachPreview.hidden = true;
+        dom.attachPreview.textContent = "";
+      }
+    }
+  }
+
+  function clearAttachment() {
+    state.attachment = null;
+    state.attachmentPreview = false;
+    state.attachError = null;
+    state.attachBusyName = null;
+    renderAttachment();
+  }
+
+  function onAttachButtonClick() {
+    if (state.attachBusy || !dom.attachInput) return;
+    dom.attachInput.value = "";
+    dom.attachInput.click();
+  }
+
+  async function onAttachFileChosen() {
+    const input = dom.attachInput;
+    const file = input && input.files && input.files[0];
+    if (!file || state.attachBusy) return;
+    state.attachBusy = true;
+    state.attachError = null;
+    state.attachPreview = false;
+    state.attachBusyName = safeAttachmentName(file.name);
+    input.value = "";
+    renderAttachment();
+    try {
+      const attachment = await readAttachmentFile(file);
+      state.attachment = attachment;
+      state.attachError = null;
+      showToast("📎 " + attachment.name + " (" + formatCount(attachment.text.length) + "자) 첨부 완료");
+    } catch (error) {
+      state.attachError = error && error.message ? error.message : ATTACH_READ_FAILED_MESSAGE;
+      showToast(state.attachError, 5000);
+    } finally {
+      state.attachBusy = false;
+      state.attachBusyName = null;
+      renderAttachment();
+    }
+  }
+
   // ────────────────────────────────────────────────────────── sending
   async function sendOfficeMessage() {
     if (!state.session || state.sending) return;
     const input = dom.officeInput;
     if (!input) return;
     const text = input.value.trim();
-    if (!text) {
+    const attachment = state.attachment;
+    if (!text && !attachment) {
       input.focus();
       return;
     }
 
+    const composed = composeOutgoingMessage(text, attachment, MAX_MESSAGE_CHARS);
+    if (!composed.body.trim()) {
+      input.focus();
+      return;
+    }
+    const truncatedNote = composed.truncated
+      ? " ⚠️ 한도(" + formatCount(MAX_MESSAGE_CHARS) + "자)를 넘어 앞 " + formatCount(composed.included) +
+        "자만 포함했어요 (전체 " + formatCount(composed.total) + "자)."
+      : "";
+
     const isMeeting = state.mode === "meeting";
     const isThreeWay = isMeeting && state.participants === "3way";
     const payload = {
-      message: text,
+      message: composed.body,
       source: isMeeting ? "agent-room" : state.target,
       meeting_turns: isMeeting ? state.turns : 1,
     };
@@ -1019,6 +1362,7 @@
       const data = await api("/api/muse-chat/send", { method: "POST", body: payload });
       input.value = "";
       autoResizeInput();
+      if (attachment) clearAttachment();
       if (data && data.item) {
         // Optimistic insert so the bubble appears immediately; the next feed
         // poll merges by id and replaces it with the server version.
@@ -1027,7 +1371,8 @@
       if (isMeeting) {
         showToast(
           (isThreeWay ? "🤝 3자 " : "🤝 ") + state.turns +
-            "턴 자동 회의를 시작했어요. 에이전트 채팅방에서 진행 상황을 확인하세요."
+            "턴 자동 회의를 시작했어요. 에이전트 채팅방에서 진행 상황을 확인하세요." + truncatedNote,
+          composed.truncated ? 6000 : 3200
         );
         state.tab = "room";
         savePref(STORAGE.tab, "room");
@@ -1035,6 +1380,7 @@
       } else {
         renderOffice();
         if (dom.officeThread) scrollToBottom(dom.officeThread);
+        if (composed.truncated) showToast(truncatedNote.trim(), 6000);
       }
       await syncFeed();
     } catch (error) {
@@ -1098,7 +1444,10 @@
 
     if (dom.officeSend) dom.officeSend.addEventListener("click", sendOfficeMessage);
     if (dom.officeInput) {
-      dom.officeInput.addEventListener("input", autoResizeInput);
+      dom.officeInput.addEventListener("input", () => {
+        autoResizeInput();
+        renderAttachmentSendState();
+      });
       dom.officeInput.addEventListener("keydown", (event) => {
         if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
           event.preventDefault();
@@ -1106,6 +1455,8 @@
         }
       });
     }
+    if (dom.attachBtn) dom.attachBtn.addEventListener("click", onAttachButtonClick);
+    if (dom.attachInput) dom.attachInput.addEventListener("change", onAttachFileChosen);
 
     if (dom.roomClearBtn) {
       dom.roomClearBtn.addEventListener("click", () => {
@@ -1120,6 +1471,7 @@
         stopPolling();
         state.feed = [];
         state.optimistic.clear();
+        clearAttachment();
         showGate("login");
         showLoginError("");
         initGoogleAuth();
@@ -1151,6 +1503,13 @@
       officeThread: $("#office-thread"),
       officeInput: $("#office-input"),
       officeSend: $("#office-send"),
+      attachBar: $("#attach-bar"),
+      attachChip: $("#attach-chip"),
+      attachWarning: $("#attach-warning"),
+      attachPreview: $("#attach-preview"),
+      attachBtn: $("#attach-btn"),
+      attachInput: $("#attach-input"),
+      attachStatus: $("#attach-status"),
       helperText: $("#helper-text"),
       turnPills: $("#turn-pills"),
       participantToggle: $("#participant-toggle"),
