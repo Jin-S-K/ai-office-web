@@ -1326,6 +1326,10 @@
   // ────────────────────────────────────────────────────────── sending
   async function sendOfficeMessage() {
     if (!state.session || state.sending) return;
+    if (state.attachBusy) {
+      showToast("첨부 파일을 읽는 중이에요. 잠시 후 다시 보내 주세요.");
+      return;
+    }
     const input = dom.officeInput;
     if (!input) return;
     const text = input.value.trim();
